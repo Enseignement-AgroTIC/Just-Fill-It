@@ -3,15 +3,32 @@
 
 void setup() {
     Serial.begin(115200);
+    Serial.println("TEST AFFICHAGE EN DIRECT");
 
-    Debitmetre::initialiser(27, 26);  // Capteur 1 sur D27, capteur 2 sur D26
-    Debitmetre::demarrer(1, 2.0f);   // Capteur 1 ou 2, consigne de volume en L
+    Debitmetre::initialiser(27, 26);
+
+    if (!Debitmetre::demarrer(1, 20.0f)) {
+        Serial.println("Le demarrage de la mesure a ete refuse.");
+    }
 }
 
 void loop() {
     if (Debitmetre::actualiser()) {
-        Serial.print("Volume atteint : ");
-        Serial.print(Debitmetre::volumeLitres(), 2);
-        Serial.println(" L. Demande de fermeture.");
+        Serial.println("Volume atteint. Demande de fermeture.");
+    }
+
+    static unsigned long dernierAffichage = 0;
+    const unsigned long maintenant = millis();
+
+    if (maintenant - dernierAffichage >= 500) {
+        dernierAffichage = maintenant;
+
+        const Debitmetre::Mesure mesure = Debitmetre::lireMesure();
+
+        Serial.print("Impulsions : ");
+        Serial.print(mesure.impulsions);
+        Serial.print(" | Volume : ");
+        Serial.print(mesure.volumeLitres, 2);
+        Serial.println(" L");
     }
 }
