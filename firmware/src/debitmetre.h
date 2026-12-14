@@ -13,6 +13,9 @@ bool demarrer(uint8_t numeroCapteur, float volumeDesireLitres);
 // À appeler à chaque tour de loop(). Renvoie true une fois par cycle.
 bool actualiser();
 
+// Termine la mesure sur arrêt manuel ou absence de débit.
+void annuler();
+
 
 struct Mesure {
     uint32_t impulsions;

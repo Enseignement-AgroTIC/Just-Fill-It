@@ -1,4 +1,4 @@
-#include "Debitmetre.h"
+#include "debitmetre.h"
 
 #include <Arduino.h>
 #include <cmath>
@@ -65,6 +65,10 @@ bool actualiser() {
 
     enCours = false;
     return true;
+}
+
+void annuler() {
+    enCours = false;
 }
 
 Mesure lireMesure() {
