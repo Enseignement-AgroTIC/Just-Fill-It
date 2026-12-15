@@ -7,7 +7,7 @@
 namespace {
 
 constexpr uint8_t numeroCapteur = 1;
-constexpr float volumeConsigneLitres = 300.0f;
+constexpr float volumeConsigneLitres = 100.0f;
 constexpr unsigned long delaiSansImpulsionMs = 10000;
 constexpr unsigned long intervalleAffichageMs = 500;
 
