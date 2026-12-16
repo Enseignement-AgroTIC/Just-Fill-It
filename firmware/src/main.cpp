@@ -1,13 +1,12 @@
 #include <Arduino.h>
 #include <cstring>
 
+#include "boutons.h"
 #include "debitmetre.h"
 #include "electrovanne.h"
 
 namespace {
 
-constexpr uint8_t numeroCapteur = 2;
-constexpr float volumeConsigneLitres = 20000.0f;
 constexpr unsigned long delaiSansImpulsionMs = 10000;
 constexpr unsigned long intervalleAffichageMs = 500;
 constexpr unsigned long dureeSuiviFermetureMs = 5000;
@@ -51,16 +50,21 @@ void arreterRemplissage(const char* message) {
     electrovanne::fermer();
     Debitmetre::annuler();
     remplissageEnCours = false;
+    if (suiviFermeture.actif) {
+        Boutons::afficherEtat(Boutons::Etat::Fermeture);
+    }
     Serial.println(message);
 }
 
-void afficherSuiviFermeture(unsigned long maintenant, uint32_t impulsions) {
+void afficherSuiviFermeture(unsigned long maintenant, const Debitmetre::Mesure& mesure) {
     const unsigned long ecouleMs = maintenant - suiviFermeture.debut.instantMs;
     const unsigned long intervalleMs = maintenant - suiviFermeture.dernierReleve.instantMs;
     if (intervalleMs < intervalleSuiviFermetureMs && ecouleMs < dureeSuiviFermetureMs) {
         return;
     }
 
+    const uint32_t impulsions = mesure.impulsions;
+    Boutons::afficherVolume(mesure.volumeLitres);
     const uint32_t impulsionsApres = impulsions - suiviFermeture.debut.impulsions;
     const uint32_t impulsionsIntervalle = impulsions - suiviFermeture.dernierReleve.impulsions;
     const float volumeAjoute = impulsionsApres / Debitmetre::impulsionsParLitre();
@@ -86,31 +90,42 @@ void afficherSuiviFermeture(unsigned long maintenant, uint32_t impulsions) {
         Serial.print(" | Debit moyen (L/min) : ");
         Serial.println(calculerDebit(impulsionsApres, ecouleMs), 2);
         suiviFermeture.actif = false;
+        Boutons::afficherEtat(Boutons::Etat::Reglage);
     }
+}
+
+void demarrerRemplissage() {
+    if (suiviFermeture.actif) {
+        Serial.println("Attends la fin du suivi de fermeture.");
+        return;
+    }
+
+    const uint8_t numeroCapteur = Boutons::capteurChoisi();
+    const float volumeConsigneLitres = Boutons::volumeConsigneLitres();
+    if (remplissageEnCours ||
+        !Debitmetre::demarrer(numeroCapteur, volumeConsigneLitres)) {
+        Serial.println("Depart refuse.");
+        return;
+    }
+
+    derniereImpulsionMs = millis();
+    derniereValeurCompteur = 0;
+    dernierAffichage = {derniereImpulsionMs, 0};
+    remplissageEnCours = true;
+    electrovanne::ouvrir();
+    Boutons::afficherVolume(0.0f);
+    Boutons::afficherEtat(Boutons::Etat::Remplissage);
+    Serial.print("Capteur : ");
+    Serial.print(numeroCapteur);
+    Serial.print(" | Ouverture commandee. Consigne (L) : ");
+    Serial.println(volumeConsigneLitres, 2);
 }
 
 void traiterCommande(const char* commande) {
     if (std::strcmp(commande, "STOP") == 0) {
         arreterRemplissage("STOP : fermeture commandee.");
     } else if (std::strcmp(commande, "START") == 0) {
-        if (suiviFermeture.actif) {
-            Serial.println("Attends la fin du suivi de fermeture avant START.");
-            return;
-        }
-
-        if (remplissageEnCours ||
-            !Debitmetre::demarrer(numeroCapteur, volumeConsigneLitres)) {
-            Serial.println("Depart refuse.");
-            return;
-        }
-
-        derniereImpulsionMs = millis();
-        derniereValeurCompteur = 0;
-        dernierAffichage = {derniereImpulsionMs, 0};
-        remplissageEnCours = true;
-        electrovanne::ouvrir();
-        Serial.print("START recu. Ouverture commandee. Consigne (L) : ");
-        Serial.println(volumeConsigneLitres, 2);
+        demarrerRemplissage();
     } else if (commande[0] != '\0') {
         Serial.println("Commandes disponibles : START ou STOP.");
     }
@@ -149,10 +164,17 @@ void setup() {
     electrovanne::initialiser();
     Serial.begin(115200);
     Debitmetre::initialiser(27, 26);
-    Serial.println("En attente. Tape START puis Entree pour ouvrir, ou STOP pour fermer.");
+    Boutons::initialiser();
+    Serial.println("En attente. Utilise le bouton rouge, ou START/STOP dans Monitor.");
 }
 
 void loop() {
+    const Boutons::Action action = Boutons::actualiser();
+    if (action == Boutons::Action::Arreter) {
+        arreterRemplissage("Bouton rouge : fermeture commandee.");
+    } else if (action == Boutons::Action::Demarrer) {
+        demarrerRemplissage();
+    }
     lireCommandeSerie();
     const unsigned long maintenant = millis();
 
@@ -172,7 +194,8 @@ void loop() {
     }
 
     if (suiviFermeture.actif) {
-        afficherSuiviFermeture(millis(), mesure.impulsions);
+        const auto mesureFermeture = Debitmetre::lireMesure();
+        afficherSuiviFermeture(millis(), mesureFermeture);
         return;
     }
 
@@ -182,6 +205,7 @@ void loop() {
         const uint32_t impulsionsIntervalle = mesure.impulsions - dernierAffichage.impulsions;
         const float debit = calculerDebit(impulsionsIntervalle, intervalleMs);
         dernierAffichage = {maintenant, mesure.impulsions};
+        Boutons::afficherVolume(mesure.volumeLitres);
 
         Serial.print("Impulsions totales : ");
         Serial.print(mesure.impulsions);
