@@ -6,26 +6,98 @@
 
 namespace {
 
-constexpr uint8_t numeroCapteur = 1;
-constexpr float volumeConsigneLitres = 100.0f;
+constexpr uint8_t numeroCapteur = 2;
+constexpr float volumeConsigneLitres = 20000.0f;
 constexpr unsigned long delaiSansImpulsionMs = 10000;
 constexpr unsigned long intervalleAffichageMs = 500;
+constexpr unsigned long dureeSuiviFermetureMs = 5000;
+constexpr unsigned long intervalleSuiviFermetureMs = 1000;
 
 bool remplissageEnCours = false;
 unsigned long derniereImpulsionMs = 0;
 uint32_t derniereValeurCompteur = 0;
 
+struct Releve {
+    unsigned long instantMs;
+    uint32_t impulsions;
+};
+
+struct SuiviFermeture {
+    bool actif = false;
+    Releve debut{};
+    Releve dernierReleve{};
+};
+
+SuiviFermeture suiviFermeture;
+Releve dernierAffichage{};
+
+float calculerDebit(uint32_t impulsions, unsigned long dureeMs) {
+    const float coefficient = Debitmetre::impulsionsParLitre();
+    if (dureeMs == 0 || coefficient <= 0.0f) {
+        return 0.0f;
+    }
+
+    return impulsions * 60000.0f / (coefficient * dureeMs);
+}
+
 void arreterRemplissage(const char* message) {
+    if (remplissageEnCours) {
+        const auto mesure = Debitmetre::lireMesure();
+        suiviFermeture.actif = true;
+        suiviFermeture.debut = {millis(), mesure.impulsions};
+        suiviFermeture.dernierReleve = suiviFermeture.debut;
+    }
+
     electrovanne::fermer();
     Debitmetre::annuler();
     remplissageEnCours = false;
     Serial.println(message);
 }
 
+void afficherSuiviFermeture(unsigned long maintenant, uint32_t impulsions) {
+    const unsigned long ecouleMs = maintenant - suiviFermeture.debut.instantMs;
+    const unsigned long intervalleMs = maintenant - suiviFermeture.dernierReleve.instantMs;
+    if (intervalleMs < intervalleSuiviFermetureMs && ecouleMs < dureeSuiviFermetureMs) {
+        return;
+    }
+
+    const uint32_t impulsionsApres = impulsions - suiviFermeture.debut.impulsions;
+    const uint32_t impulsionsIntervalle = impulsions - suiviFermeture.dernierReleve.impulsions;
+    const float volumeAjoute = impulsionsApres / Debitmetre::impulsionsParLitre();
+    const float debitIntervalle = calculerDebit(impulsionsIntervalle, intervalleMs);
+
+    Serial.print("Depuis ordre de fermeture (s) : ");
+    Serial.print(ecouleMs / 1000.0f, 2);
+    Serial.print(" | Impulsions (+) : ");
+    Serial.print(impulsionsIntervalle);
+    Serial.print(" | Debit moyen (L/min) : ");
+    Serial.print(debitIntervalle, 2);
+    Serial.print(" | Volume ajoute (L) : ");
+    Serial.println(volumeAjoute, 3);
+
+    suiviFermeture.dernierReleve = {maintenant, impulsions};
+    dernierAffichage = suiviFermeture.dernierReleve;
+
+    if (ecouleMs >= dureeSuiviFermetureMs) {
+        Serial.print("Bilan apres ordre de fermeture | Impulsions (+) : ");
+        Serial.print(impulsionsApres);
+        Serial.print(" | Volume ajoute (L) : ");
+        Serial.print(volumeAjoute, 3);
+        Serial.print(" | Debit moyen (L/min) : ");
+        Serial.println(calculerDebit(impulsionsApres, ecouleMs), 2);
+        suiviFermeture.actif = false;
+    }
+}
+
 void traiterCommande(const char* commande) {
     if (std::strcmp(commande, "STOP") == 0) {
         arreterRemplissage("STOP : fermeture commandee.");
     } else if (std::strcmp(commande, "START") == 0) {
+        if (suiviFermeture.actif) {
+            Serial.println("Attends la fin du suivi de fermeture avant START.");
+            return;
+        }
+
         if (remplissageEnCours ||
             !Debitmetre::demarrer(numeroCapteur, volumeConsigneLitres)) {
             Serial.println("Depart refuse.");
@@ -34,6 +106,7 @@ void traiterCommande(const char* commande) {
 
         derniereImpulsionMs = millis();
         derniereValeurCompteur = 0;
+        dernierAffichage = {derniereImpulsionMs, 0};
         remplissageEnCours = true;
         electrovanne::ouvrir();
         Serial.print("START recu. Ouverture commandee. Consigne (L) : ");
@@ -98,16 +171,25 @@ void loop() {
         }
     }
 
-    static unsigned long dernierAffichageMs = 0;
-    static uint32_t dernierCompteurAffiche = 0;
-    if ((remplissageEnCours || mesure.impulsions != dernierCompteurAffiche) &&
-        maintenant - dernierAffichageMs >= intervalleAffichageMs) {
-        dernierAffichageMs = maintenant;
-        dernierCompteurAffiche = mesure.impulsions;
-        Serial.print("Impulsions : ");
+    if (suiviFermeture.actif) {
+        afficherSuiviFermeture(millis(), mesure.impulsions);
+        return;
+    }
+
+    const unsigned long intervalleMs = maintenant - dernierAffichage.instantMs;
+    if ((remplissageEnCours || mesure.impulsions != dernierAffichage.impulsions) &&
+        intervalleMs >= intervalleAffichageMs) {
+        const uint32_t impulsionsIntervalle = mesure.impulsions - dernierAffichage.impulsions;
+        const float debit = calculerDebit(impulsionsIntervalle, intervalleMs);
+        dernierAffichage = {maintenant, mesure.impulsions};
+
+        Serial.print("Impulsions totales : ");
         Serial.print(mesure.impulsions);
+        Serial.print(" | Impulsions (+) : ");
+        Serial.print(impulsionsIntervalle);
         Serial.print(" | Volume (L) : ");
-        Serial.println(mesure.volumeLitres, 2);
+        Serial.print(mesure.volumeLitres, 2);
+        Serial.print(" | Debit moyen (L/min) : ");
+        Serial.println(debit, 2);
     }
 }
-

@@ -24,6 +24,9 @@ struct Mesure {
 
 Mesure lireMesure();
 
+// Coefficient du capteur sélectionné, ou 0 avant le premier départ.
+float impulsionsParLitre();
+
 
 // Volume mesuré depuis le début du dernier remplissage.
 float volumeLitres();

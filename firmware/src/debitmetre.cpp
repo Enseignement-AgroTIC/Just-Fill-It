@@ -83,6 +83,10 @@ Mesure lireMesure() {
     return {total, total / capteurActif->impulsionsParLitre};
 }
 
+float impulsionsParLitre() {
+    return capteurActif != nullptr ? capteurActif->impulsionsParLitre : 0.0f;
+}
+
 float volumeLitres() {
     return lireMesure().volumeLitres;
 }
